@@ -1,0 +1,58 @@
+{
+  "hero": {
+    "path": "assets/yasuo.png",
+    "cell": 224,
+    "cols": 4,
+    "rows": 2,
+    "frames": 8
+  },
+  "awakened": {
+    "path": "detail/assets/yasuo-awakened.png",
+    "cell": 224,
+    "cols": 4,
+    "rows": 2,
+    "frames": 8
+  },
+  "ascended": {
+    "path": "detail/assets/yasuo-ascended.png",
+    "cell": 224,
+    "cols": 4,
+    "rows": 2,
+    "frames": 8
+  },
+  "enemies": {
+    "path": "assets/enemies.png",
+    "cell": 176,
+    "cols": 4,
+    "rows": 3,
+    "frames": 12
+  },
+  "jungle": {
+    "path": "detail/assets/jungle.png",
+    "cell": 176,
+    "cols": 4,
+    "rows": 3,
+    "frames": 12
+  },
+  "project": {
+    "path": "detail/assets/yasuo-project.png",
+    "cell": 224,
+    "cols": 4,
+    "rows": 2,
+    "frames": 8
+  },
+  "spirit": {
+    "path": "detail/assets/yasuo-spirit.png",
+    "cell": 224,
+    "cols": 4,
+    "rows": 2,
+    "frames": 8
+  },
+  "nightbringer": {
+    "path": "detail/assets/yasuo-nightbringer.png",
+    "cell": 224,
+    "cols": 4,
+    "rows": 2,
+    "frames": 8
+  }
+}

@@ -1,5 +1,7 @@
 # Local IDE configuration and logs
 .trae/
+.trae-html-share-packages/
+.DS_Store
 debug.log
 *.log
 
@@ -9,4 +11,5 @@ node_modules/
 __pycache__/
 
 # Local test output
-stone-guardian-tests/evidence/
+**/tests/evidence/
+.screenshots/
