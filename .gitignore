@@ -1,0 +1,12 @@
+# Local IDE configuration and logs
+.trae/
+debug.log
+*.log
+
+# Generated interactive-content builds and local CLI state
+**/.douyin-interact-bridge-cli/
+node_modules/
+__pycache__/
+
+# Local test output
+stone-guardian-tests/evidence/
