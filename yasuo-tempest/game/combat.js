@@ -1,5 +1,6 @@
 import { chooseCards } from './skills.js';
-export const WIDTH = 720, HEIGHT = 1000;
+import { WORLD_SIZE, CAMP_DEFS, skinAtLevel, SKINS, walkPoint, moveActor, findRoute } from './world.js';
+export const WIDTH = WORLD_SIZE, HEIGHT = WORLD_SIZE;
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -14,12 +15,17 @@ export class Combat {
     this.hitstop = 0; this.shake = 0; this.spawnClock = 0; this.bossStage = 0; this.finalKilled = false;
     this.nextId = 1; this.swingCount = 0; this.hitCount = 0; this.orbitClock = 0;
     this.banner = '拔刀 · 杀出重围'; this.bannerTime = 2.3; this.summarySaved = false;
-    this.hero = { x: 360, y: 500, hp: 120, maxHP: 120, shield: 0, energy: 0, facing: 1,
+    this.route = []; this.destination = null; this.buffs = {blue:0,red:0,baron:0};
+    this.dragons = {infernal:0,ocean:0,mountain:0,cloud:0}; this.dragonKills = 0;
+    this.camps = CAMP_DEFS.map(c => ({...c, timer:0, kills:0, enemyId:0}));
+    this.hero = { x: 640, y: 4140, hp: 160, maxHP: 160, shield: 0, energy: 0, facing: 1,
       attack: .08, swing: 0, slashAngle: 0, dashCD: 0, dashTime: 0, dashVX: 0, dashVY: 0,
-      invuln: 1.5, flash: 0, ult: 0, ultTick: 0, form: 0, moving: false };
+      invuln: 1.5, flash: 0, ult: 0, ultTick: 0, form: 0, moving: false, qCD:0, wCD:0, wall:0 };
+    for (const c of this.camps) if (!c.unlock) this.spawnCamp(c);
     for (let i = 0; i < 12; i++) {
       const a = i * TAU / 12;
-      this.spawn(0, 360 + Math.cos(a) * 180, 500 + Math.sin(a) * 220);
+      const p=walkPoint(640 + Math.cos(a) * 180, 4140 + Math.sin(a) * 180);
+      this.spawn(1, p.x, p.y);
     }
   }
   random() {
@@ -33,16 +39,53 @@ export class Combat {
   }
   spawn(type, x, y, boss = 0) {
     if (this.enemies.length >= 78) return;
-    const side = Math.floor(this.random() * 4);
     if (x === undefined) {
-      x = side < 2 ? (side === 0 ? 25 : 695) : 50 + this.random() * 620;
-      y = side >= 2 ? (side === 2 ? 30 : 970) : 60 + this.random() * 880;
+      const a=this.random()*TAU,r=520+this.random()*250;
+      const p=walkPoint(this.hero.x+Math.cos(a)*r,this.hero.y+Math.sin(a)*r);x=p.x;y=p.y;
     }
     const hp = boss ? [0, 1400, 2500, 5200][boss] : type === 1 ? 75 + this.time * .65 : 27 + this.time * .38;
     this.enemies.push({ id: this.nextId++, x, y, type, boss, hp, maxHP: hp, age: this.random(),
       speed: boss ? 75 : type === 1 ? 82 : 112 + this.time * .3,
       atk: 1 + this.random() * .5, flash: 0, lift: 0, vx: 0, vy: 0, tell: 0,
-      facing: x > 360 ? -1 : 1, dead: false, special: 1.1 });
+      facing: x > this.hero.x ? -1 : 1, dead: false, special: 1.1 });
+    return this.enemies[this.enemies.length-1];
+  }
+  spawnCamp(c) {
+    const e=this.spawn(c.type,c.x,c.y,c.type===5?1:c.type===2?3:0);
+    if (!e) return;
+    e.campId=c.id;e.home={x:c.x,y:c.y};e.hp=e.maxHP=c.hp*(1+c.kills*.18);
+    e.speed=c.type>=2?95:115;e.active=false;e.returning=false;c.enemyId=e.id;
+  }
+  navigate(x,y) {
+    if(this.state!=='fight')return false;
+    this.destination=walkPoint(x,y);this.route=findRoute(this.hero,this.destination);
+    this.effect('target',this.destination.x,this.destination.y,{life:1,radius:45});
+    return this.route.length>0;
+  }
+  castQ() {
+    const h=this.hero;if(this.state!=='fight'||h.qCD>0)return false;
+    h.qCD=2.2/(this.buffs.blue>0?1.35:1);h.attack=0;
+    this.slash();
+    const a=h.slashAngle;
+    if(this.projectiles.length<24)this.projectiles.push({x:h.x,y:h.y,a,age:0,life:1.2,speed:540,r:65,hit:new Set()});
+    h.swing=.26;this.emit('wind');return true;
+  }
+  windWall() {
+    const h=this.hero;if(this.state!=='fight'||h.wCD>0)return false;
+    h.wCD=8/(this.buffs.blue>0?1.35:1);h.wall=2;h.shield=Math.min(90,h.shield+30);
+    this.effect('wall',h.x,h.y,{life:2,radius:170});this.emit('wind');return true;
+  }
+  grantCamp(c) {
+    c.kills++;c.timer=c.respawn;c.enemyId=0;
+    if(c.buff==='dragon') {
+      const key=['infernal','ocean','mountain','cloud'][this.dragonKills++%4];
+      this.dragons[key]++;
+      this.banner=['炼狱龙 · 伤害提升12%','海洋龙 · 持续回复生命','山脉龙 · 护盾与减伤','云端龙 · 移速与突进提升'][ (this.dragonKills-1)%4 ];
+      if(key==='mountain')this.hero.shield+=35;
+    } else if(c.buff) {this.buffs[c.buff]=60;this.banner=c.name+' · 增益60秒';}
+    else this.banner=c.name+' · 已清理';
+    this.bannerTime=2.8;this.hero.hp=Math.min(this.hero.maxHP,this.hero.hp+25);
+    this.emit('bosskill');
   }
   gainXP(amount) {
     this.xp += amount;
@@ -52,9 +95,9 @@ export class Combat {
     this.xp -= this.nextXP; this.level++; this.nextXP = 6 + this.level * 5;
     const h = this.hero;
     h.hp = Math.min(h.maxHP, h.hp + 15); h.invuln = Math.max(h.invuln, .6);
-    const form = this.level >= 8 ? 2 : this.level >= 4 ? 1 : 0;
+    const form = skinAtLevel(this.level);
     if (form !== h.form) {
-      h.form = form; this.banner = form === 1 ? '疾风觉醒 · 银甲风刃' : '龙刃天启 · 斩破万军';
+      h.form = form; this.banner = '换肤觉醒 · '+SKINS[form];
       this.bannerTime = 2.7; this.effect('nova', h.x, h.y, { life: 1, radius: 270, gold: form === 2 });
       this.emit('evolve');
     } else this.emit('level');
@@ -73,7 +116,9 @@ export class Combat {
   hurtEnemy(e, damage, angle = 0, lift = 0, proc = true) {
     if (e.dead) return;
     const critical = this.random() < .08 + (this.skills.crit || 0) * .18;
-    const actual = Math.round(damage * (critical ? 1.85 : 1));
+    const actual = Math.round(damage * (critical ? 1.85 : 1)*(1+this.dragons.infernal*.12+(this.buffs.baron>0?.25:0)));
+    if(e.campId)e.active=true;
+    if(proc&&this.buffs.red>0)e.burn=3;
     e.hp -= actual; e.flash = .11; e.lift = Math.max(e.lift, lift);
     const push = e.boss ? 24 : 80;
     e.vx += Math.cos(angle) * push; e.vy += Math.sin(angle) * push;
@@ -93,13 +138,10 @@ export class Combat {
       this.bestCombo = Math.max(this.bestCombo, this.combo);
       this.hero.energy = Math.min(100, this.hero.energy + (this.hero.ult > 0 ? .5 : 3));
       this.hero.hp = Math.min(this.hero.maxHP, this.hero.hp + .3);
-      if (this.gems.length < 90) this.gems.push({ x: e.x, y: e.y, value: e.boss ? 12 : e.type === 1 ? 3 : 1, age: 0 });
+      const camp=this.camps.find(c=>c.id===e.campId);
+      if (this.gems.length < 90) this.gems.push({ x: e.x, y: e.y, value: (camp?camp.xp:e.type === 1 ? 2 : 1)*(this.buffs.baron>0?1.5:1), age: 0 });
       this.effect('death', e.x, e.y - 32, { life: .38, gold: !!e.boss, size: e.boss ? 80 : 30 });
-      if (e.boss) {
-        this.banner = e.boss === 3 ? '鬼王已斩 · 疾风不灭' : '首领斩杀 · 继续突破';
-        this.bannerTime = 2.5; this.emit('bosskill'); this.hero.hp = Math.min(this.hero.maxHP, this.hero.hp + 35);
-        if (e.boss === 3) { this.finalKilled = true; this.state = 'win'; }
-      }
+      if (camp) this.grantCamp(camp);
     }
     if (proc && this.skills.lightning && this.hitCount % 3 === 0) {
       let from = e; const used = new Set([e.id]);
@@ -147,12 +189,12 @@ export class Combat {
     if (this.state !== 'fight' || h.dashCD > 0 || h.ult > 0) return false;
     let dx = x - h.x, dy = y - h.y, length = Math.hypot(dx, dy);
     if (length < 10) { dx = h.facing; dy = 0; length = 1; }
-    const a = Math.atan2(dy, dx), travel = Math.min(245 + (this.skills.dash || 0) * 22, Math.max(160, length));
+    const a = Math.atan2(dy, dx), travel = Math.min(245 + (this.skills.dash || 0) * 22+this.dragons.cloud*20, Math.max(160, length));
     h.dashTime = .17; h.dashVX = dx / length * travel / .17; h.dashVY = dy / length * travel / .17;
-    h.dashCD = 1.05 / (1 + (this.skills.dash || 0) * .3); h.invuln = Math.max(h.invuln, .32);
+    h.dashCD = 1.05 / ((1 + (this.skills.dash || 0) * .3)*(this.buffs.blue>0?1.35:1)); h.invuln = Math.max(h.invuln, .32);
     h.facing = dx >= 0 ? 1 : -1; h.swing = .23; h.slashAngle = a;
-    this.effect('trail', h.x, h.y, { tx: clamp(h.x + dx / length * travel, 45, 675),
-      ty: clamp(h.y + dy / length * travel, 80, 945), life: .35, gold: h.form === 2 });
+    const end=walkPoint(h.x+dx/length*travel,h.y+dy/length*travel);
+    this.effect('trail', h.x, h.y, { tx:end.x,ty:end.y, life: .35, gold: h.form === 2 });
     for (const e of this.enemies) {
       const ex = e.x - h.x, ey = e.y - h.y, along = ex * Math.cos(a) + ey * Math.sin(a);
       const across = Math.abs(-ex * Math.sin(a) + ey * Math.cos(a));
@@ -177,6 +219,7 @@ export class Combat {
   hurtHero(amount) {
     const h = this.hero;
     if (h.invuln > 0 || h.ult > 0) return;
+    amount=Math.round(amount/(1+this.dragons.mountain*.12)*(h.wall>0?.25:1));
     const block = Math.min(h.shield, amount); h.shield -= block; h.hp -= amount - block;
     h.invuln = .48; h.flash = .18; this.shake = 12; this.emit('hurt');
     this.effect('number', h.x, h.y - 120, { value: '-' + amount, hurt: true, life: .7 });
@@ -192,7 +235,15 @@ export class Combat {
     if (this.hitstop > 0) { this.hitstop -= dt; return; }
     this.time += dt;
     const h = this.hero;
-    for (const key of ['attack', 'swing', 'dashCD', 'invuln', 'flash']) h[key] = Math.max(0, h[key] - dt);
+    for (const key of ['attack', 'swing', 'dashCD', 'invuln', 'flash','qCD','wCD','wall']) h[key] = Math.max(0, h[key] - dt);
+    for(const key of Object.keys(this.buffs))this.buffs[key]=Math.max(0,this.buffs[key]-dt);
+    h.hp=Math.min(h.maxHP,h.hp+dt*(this.dragons.ocean*2+(this.buffs.red>0?1.2:0)));
+    h.energy=Math.min(100,h.energy+dt*(this.buffs.blue>0?.4:0));
+    for(const c of this.camps){
+      if(c.enemyId)continue;
+      c.timer=Math.max(0,c.timer-dt);
+      if(!c.timer&&(!c.unlock||this.level>=c.unlock))this.spawnCamp(c);
+    }
     this.comboTime -= dt; if (this.comboTime <= 0) this.combo = 0;
     if (h.ult > 0) {
       h.ult -= dt; h.ultTick -= dt; h.swing = .18;
@@ -209,33 +260,50 @@ export class Combat {
     }
     h.moving = false;
     if (h.dashTime > 0) {
-      h.dashTime -= dt; h.x += h.dashVX * dt; h.y += h.dashVY * dt; h.moving = true;
+      h.dashTime -= dt; moveActor(h,h.dashVX * dt,h.dashVY * dt); h.moving = true;
     } else if (h.ult <= 0) {
       let vx = 0, vy = 0;
-      if (move) { vx = move.x; vy = move.y; }
+      if (move) { vx = move.x; vy = move.y;this.route=[];this.destination=null; }
+      else if(this.route.length){
+        const p=this.route[0],d=dist(h,p);
+        if(d<14){h.x=p.x;h.y=p.y;this.route.shift();if(!this.route.length)this.destination=null;}
+        else {vx=(p.x-h.x)/d;vy=(p.y-h.y)/d;}
+      }
       else {
         let target = null, near = Infinity;
-        for (const e of this.enemies) if (!e.dead && dist(h, e) < near) { target = e; near = dist(h, e); }
+        for (const e of this.enemies) if (!e.dead && (!e.campId||e.active) && dist(h, e) < near && dist(h,e)<650) { target = e; near = dist(h, e); }
         if (target && near > 88) { vx = (target.x - h.x) / near; vy = (target.y - h.y) / near; }
       }
       const length = Math.hypot(vx, vy);
       if (length > .05) {
-        h.x += vx / Math.max(1, length) * 200 * dt; h.y += vy / Math.max(1, length) * 200 * dt;
+        const speed=(this.route.length||move?365:310)*(1+this.dragons.cloud*.1);
+        moveActor(h,vx / Math.max(1, length) * speed * dt,vy / Math.max(1, length) * speed * dt);
         if (Math.abs(vx) > .1) h.facing = vx > 0 ? 1 : -1;
         h.moving = true;
       }
-      if (h.attack <= 0) { this.slash(); h.attack = .34 / (1 + (this.skills.haste || 0) * .22 + h.form * .1); }
+      if (h.attack <= 0) { this.slash(); h.attack = .34 / (1 + (this.skills.haste || 0) * .22 + Math.floor(this.level/6) * .1); }
     }
-    h.x = clamp(h.x, 45, 675); h.y = clamp(h.y, 85, 945);
     for (const e of this.enemies) {
       if (e.dead) continue;
       e.age += dt; e.flash = Math.max(0, e.flash - dt); e.lift = Math.max(0, e.lift - dt);
+      if(e.campId){
+        if(dist(h,e.home)<480&&!e.returning)e.active=true;
+        if(dist(h,e.home)>650||dist(e,e.home)>420){e.active=false;e.returning=true;e.tell=0;e.burn=0;}
+        if(e.returning){
+          const d=dist(e,e.home);e.hp=Math.min(e.maxHP,e.hp+e.maxHP*dt*.35);
+          if(d<15){e.x=e.home.x;e.y=e.home.y;e.hp=e.maxHP;e.returning=false;}
+          else moveActor(e,(e.home.x-e.x)/d*220*dt,(e.home.y-e.y)/d*220*dt);
+          continue;
+        }
+        if(!e.active)continue;
+      }
+      if(e.burn>0){e.burn-=dt;e.burnTick=(e.burnTick||0)-dt;if(e.burnTick<=0){e.burnTick=.5;this.hurtEnemy(e,10+this.level*1.5,0,0,false);}}
       if (e.boss) {
         e.special -= dt;
         if (e.special <= 0) {
           e.special = 2.8 - e.boss * .25;
           for (let i = -1; i <= 1; i++) if (this.hazards.length < 15) this.hazards.push({
-            x: clamp(h.x + i * 125, 70, 650), y: clamp(h.y + Math.abs(i) * 40, 80, 940),
+            x: h.x + i * 125, y: h.y + Math.abs(i) * 40,
             age: 0, delay: .85, radius: 110, source: e.id, damage: 24 + e.boss * 6 });
           this.emit('danger');
         }
@@ -248,7 +316,7 @@ export class Combat {
             age: 0, delay: .75, radius: 80, source: e.id, damage: 13 });
         }
       }
-      e.x = clamp(e.x + e.vx * dt, 15, 705); e.y = clamp(e.y + e.vy * dt, 30, 975);
+      moveActor(e,e.vx * dt,e.vy * dt);
       e.vx *= Math.max(0, 1 - dt * 8); e.vy *= Math.max(0, 1 - dt * 8);
       if (e.lift > 0) continue;
       const distance = dist(e, h); const a = Math.atan2(h.y - e.y, h.x - e.x);
@@ -262,7 +330,7 @@ export class Combat {
         }
       } else {
         if (distance > (e.boss ? 120 : 48)) {
-          e.x += Math.cos(a) * e.speed * dt; e.y += Math.sin(a) * e.speed * dt;
+          moveActor(e,Math.cos(a) * e.speed * dt,Math.sin(a) * e.speed * dt);
         }
         e.atk -= dt;
         if (e.atk <= 0 && distance < (e.boss ? 230 : 82)) e.tell = e.boss ? .72 : .38;
@@ -285,7 +353,7 @@ export class Combat {
         const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
         if (len > .01 && len < 42) {
           const push = (42 - len) * .5;
-          a.x -= dx / len * push; a.y -= dy / len * push; b.x += dx / len * push; b.y += dy / len * push;
+          moveActor(a,-dx / len * push,-dy / len * push);moveActor(b,dx / len * push,dy / len * push);
         }
       }
     }
@@ -295,7 +363,7 @@ export class Combat {
         p.hit.add(e.id); this.hurtEnemy(e, 40 + this.level * 4, p.a, .65);
       }
     }
-    this.projectiles = this.projectiles.filter(p => p.age < p.life && p.x > -80 && p.x < 800 && p.y > -80 && p.y < 1080);
+    this.projectiles = this.projectiles.filter(p => p.age < p.life);
     this.orbitClock -= dt;
     if (this.skills.orbit && this.orbitClock <= 0) {
       this.orbitClock = .25;
@@ -316,18 +384,13 @@ export class Combat {
     }
     this.gems = this.gems.filter(g => !g.collected);
     this.enemies = this.enemies.filter(e => !e.dead);
+    this.enemies = this.enemies.filter(e => e.campId || dist(e,h)<1400);
     if (this.state !== 'fight') return;
     this.spawnClock -= dt;
-    if (this.spawnClock <= 0 && this.time < 91) {
-      this.spawnClock = Math.max(.23, .72 - this.time * .0045);
-      const count = this.time > 55 ? 4 : 3;
-      for (let i = 0; i < count; i++) this.spawn(this.random() < Math.min(.4, this.time / 160) ? 1 : 0);
-    }
-    const stage = this.time >= 88 ? 3 : this.time >= 58 ? 2 : this.time >= 28 ? 1 : 0;
-    if (stage > this.bossStage) {
-      this.bossStage = stage; this.spawn(2, h.x > 360 ? 120 : 600, h.y > 500 ? 200 : 800, stage);
-      this.banner = stage === 3 ? '最终鬼王 · 红圈内即将重劈' : '鬼武者入场 · 踏前斩躲开重劈';
-      this.bannerTime = 2.6; this.emit('boss');
+    if (this.spawnClock <= 0) {
+      this.spawnClock = Math.max(.35, .72 - this.time * .002);
+      const count = this.level>12?4:3;
+      for (let i = 0; i < count; i++) this.spawn(this.random()<.5?1:0);
     }
   }
 }

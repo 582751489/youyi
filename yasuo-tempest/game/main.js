@@ -116,8 +116,8 @@ function persistLocal() {
 const highScore = createCloudProgress(() => ({ ...progress }), mergeProgress);
 const game = new Combat();
 const audio = createAudio();
-function recordRun() {
-  if (game.state !== 'win' && game.state !== 'dead') return;
+function recordRun(force = false) {
+  if (!force && game.state !== 'win' && game.state !== 'dead') return;
   if (game.summarySaved) return;
   game.summarySaved = true;
   progress.best = Math.max(progress.best, game.kills);
@@ -128,7 +128,7 @@ function recordRun() {
 function recordGrowth() {
   if (game.hero.form <= progress.forms) return;
   progress.forms = game.hero.form;
-  persistLocal(); highScore.changed();
+  persistLocal();
 }
 const store = { get score() { return game.kills; }, get best() { return progress.best; } };
 
@@ -156,7 +156,7 @@ const app = {
     if (typeof dy.vibrateShort !== 'function') return;
     const now = performance.now();
     // 节流震动 IPC，避免高频连点/拖动塞满宿主 Binder 队列。
-    if (now - lastVibrateAt < 70) return;
+    if (now - lastVibrateAt < 80) return;
     lastVibrateAt = now;
     dy.vibrateShort({});
   },
@@ -341,6 +341,8 @@ if (typeof dy.setPreferredFramesPerSecond === 'function') dy.setPreferredFramesP
 dy.onLifecycleChange(function (state) {
   paused = !state.visible;
   if (paused) {
+    progress.best = Math.max(progress.best, game.kills);
+    persistLocal(); highScore.changed();
     audio.pause();
     active?.cancelPress?.();
     if (frameId !== null) cancelAnimationFrame(frameId);

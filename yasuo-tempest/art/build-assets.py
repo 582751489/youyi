@@ -2,6 +2,8 @@
 from collections import deque
 from pathlib import Path
 import json
+import ast
+import re
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -47,7 +49,7 @@ def matte(image):
     rgba = Image.fromarray(np.dstack((pixels, alpha)))
     return rgba
 
-def sheet(source, dest, cols, rows, size):
+def sheet(source, dest, cols, rows, size, row_scale=False):
     master = Image.open(ART / source).convert("RGB")
     frames = []
     for row in range(rows):
@@ -59,11 +61,10 @@ def sheet(source, dest, cols, rows, size):
             if not bbox:
                 raise ValueError(f"空动画帧 {source}:{row},{col}")
             frames.append(frame.crop(bbox))
-    max_h = max(f.height for f in frames)
-    max_w = max(f.width for f in frames)
-    factor = min((size - 16) / max_h, (size - 10) / max_w)
     atlas = Image.new("RGBA", (cols * size, rows * size), (0, 0, 0, 0))
     for i, frame in enumerate(frames):
+        group = frames[i // cols * cols:(i // cols + 1) * cols] if row_scale else frames
+        factor = min((size - 16) / max(f.height for f in group), (size - 10) / max(f.width for f in group))
         scaled = frame.resize((round(frame.width * factor), round(frame.height * factor)), Image.Resampling.LANCZOS)
         x = i % cols * size + (size - scaled.width) // 2
         y = i // cols * size + size - 6 - scaled.height
@@ -78,16 +79,66 @@ manifest = {
     "hero": sheet("yasuo-animation-master.jpg", OUT / "yasuo.png", 4, 2, 224),
     "awakened": sheet("yasuo-awakened-master.jpg", DETAIL / "yasuo-awakened.png", 4, 2, 224),
     "ascended": sheet("yasuo-ascended-master.jpg", DETAIL / "yasuo-ascended.png", 4, 2, 224),
-    "enemies": sheet("enemies-master.jpg", OUT / "enemies.png", 4, 3, 176),
+    "project": sheet("yasuo-project-master.jpg", DETAIL / "yasuo-project.png", 4, 2, 224),
+    "spirit": sheet("yasuo-spirit-master.jpg", DETAIL / "yasuo-spirit.png", 4, 2, 224),
+    "nightbringer": sheet("yasuo-nightbringer-master.jpg", DETAIL / "yasuo-nightbringer.png", 4, 2, 224),
+    "enemies": sheet("void-monsters-master.jpg", OUT / "enemies.png", 4, 3, 176, True),
+    "jungle": sheet("jungle-monsters-master.jpg", DETAIL / "jungle.png", 4, 3, 176, True),
 }
-arena = Image.open(ART / "ionia-arena-master.jpg").convert("RGB")
-arena.resize((540, 960), Image.Resampling.LANCZOS).save(OUT / "arena.jpg", quality=78, optimize=True)
-print("game/assets/arena.jpg", (OUT / "arena.jpg").stat().st_size, "bytes")
+# 森林母图上烘焙与碰撞、寻路完全一致的三路和野区通路。
+from PIL import ImageFilter
+world = (ROOT / "game" / "world.js").read_text()
+nodes = ast.literal_eval(re.search(r"export const NODES = (\[[\s\S]*?\]);", world).group(1))
+edges = ast.literal_eval(re.search(r"export const EDGES = (\[[\s\S]*?\]);", world).group(1))
+terrain = Image.open(ART / "summoners-rift-master.jpg").convert("RGB").resize((2048, 2048), Image.Resampling.LANCZOS)
+# 用同一母图中无文字的河面纹理修整右下角，避免母图角标被镜头放大。
+river = terrain.crop((1850, 1480, 2030, 1760)).resize((630, 260), Image.Resampling.LANCZOS)
+repair = terrain.copy()
+repair.paste(river, (1418, 1788))
+repair_mask = Image.new("L", terrain.size)
+ImageDraw.Draw(repair_mask).rectangle((1440, 1810, 2048, 2048), fill=255)
+terrain = Image.composite(repair, terrain, repair_mask.filter(ImageFilter.GaussianBlur(9)))
+scale = 2048 / 4800
+rng = np.random.default_rng(42)
+for lane in (False, True):
+    mask = Image.new("L", terrain.size)
+    draw = ImageDraw.Draw(mask)
+    for i, (a, b) in enumerate(edges):
+        if (i < 20) != lane:
+            continue
+        # 中路与河道在母图中已存在，保留原有石路、桥梁与水面。
+        if 7 <= i <= 12 or 20 <= i <= 26:
+            continue
+        xy = [(round(nodes[n][0]*scale), round(nodes[n][1]*scale)) for n in (a, b)]
+        width = 300 if lane else 245
+        draw.line(xy, fill=235 if lane else 220, width=round(width*scale))
+        for x, y in xy:
+            r=round(width/2*scale); draw.ellipse((x-r,y-r,x+r,y+r), fill=235 if lane else 220)
+    # 保留基地建筑和营地圆形石壁，通路从周边接入。
+    for x,y,radius in [(640,4140,520),(4140,640,520),(1550,1560,320),(3200,2830,330)]:
+        x,y,r=round(x*scale),round(y*scale),round(radius*scale)
+        draw.ellipse((x-r,y-r,x+r,y+r),fill=0)
+    mask = mask.filter(ImageFilter.GaussianBlur(7 if lane else 12))
+    noise = rng.integers(-12, 13, (2048, 2048, 1))
+    base = np.array([109, 116, 94] if lane else [111, 103, 68])
+    road = Image.fromarray(np.clip(base + noise + np.zeros((2048,2048,3)), 0, 255).astype(np.uint8))
+    if lane:
+        paving = ImageDraw.Draw(road)
+        for y in range(0,2048,21):
+            for x in range(-20,2048,32):
+                offset=16 if (y//21)%2 else 0
+                paving.line((x+offset,y,x+offset+31,y), fill=(73,85,68), width=2)
+                paving.line((x+offset,y,x+offset,y+20), fill=(78,87,70), width=1)
+    terrain = Image.composite(road, terrain, mask)
+terrain.resize((720,720),Image.Resampling.LANCZOS).save(OUT / "rift.jpg",quality=78,optimize=True)
+terrain.save(DETAIL / "rift-hd.jpg",quality=84,optimize=True)
+for path in (OUT / "rift.jpg", DETAIL / "rift-hd.jpg"):
+    print(path.relative_to(ROOT),path.stat().st_size,"bytes")
 (OUT / "atlas.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
 # 美术验收图在运行工程外，展示逐帧和三种确实不同的形态。
-contact = Image.new("RGB", (960, 720), "#142434")
-for row, key in enumerate(("hero", "awakened", "ascended")):
+contact = Image.new("RGB", (960, 1440), "#142434")
+for row, key in enumerate(("hero", "awakened", "ascended", "project", "spirit", "nightbringer")):
     info = manifest[key]
     image = Image.open(ROOT / "game" / info["path"]).convert("RGBA")
     for col in range(4):

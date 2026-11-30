@@ -7,7 +7,7 @@
 | 目录 | 游戏 | 状态 |
 |---|---|---|
 | [stone-guardian/](stone-guardian/README.md) | 石像守卫战 | 已有可运行的十波塔防工程 |
-| [yasuo-tempest/](yasuo-tempest/README.md) | 亚索·疾风狂潮 | 可试玩；逐帧战斗、肉鸽技能与三阶段形态 |
+| [yasuo-tempest/](yasuo-tempest/README.md) | 亚索·疾风狂潮 | 可试玩；峡谷大地图、野区与龙增益、每六级换肤 |
 
 《一触满天》已删除。新作《亚索·疾风狂潮》使用独立目录 `yasuo-tempest/`。
 

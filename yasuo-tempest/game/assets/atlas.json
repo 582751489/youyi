@@ -20,20 +20,6 @@
     "rows": 2,
     "frames": 8
   },
-  "enemies": {
-    "path": "assets/enemies.png",
-    "cell": 176,
-    "cols": 4,
-    "rows": 3,
-    "frames": 12
-  },
-  "jungle": {
-    "path": "detail/assets/jungle.png",
-    "cell": 176,
-    "cols": 4,
-    "rows": 3,
-    "frames": 12
-  },
   "project": {
     "path": "detail/assets/yasuo-project.png",
     "cell": 224,
@@ -54,5 +40,19 @@
     "cols": 4,
     "rows": 2,
     "frames": 8
+  },
+  "enemies": {
+    "path": "assets/enemies.png",
+    "cell": 176,
+    "cols": 4,
+    "rows": 3,
+    "frames": 12
+  },
+  "jungle": {
+    "path": "detail/assets/jungle.png",
+    "cell": 176,
+    "cols": 4,
+    "rows": 3,
+    "frames": 12
   }
 }

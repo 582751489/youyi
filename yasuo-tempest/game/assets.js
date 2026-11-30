@@ -6,6 +6,6 @@ function image(path) {
   });
 }
 export async function loadArt(invalidate) {
-  await Promise.all([['hero', 'assets/yasuo.png'], ['enemies', 'assets/enemies.png'], ['arena', 'assets/arena.jpg']]
+  await Promise.all([['hero', 'assets/yasuo.png'], ['enemies', 'assets/enemies.png'], ['rift', 'assets/rift.jpg']]
     .map(async ([key, path]) => { art[key] = await image(path); invalidate(); }));
 }
